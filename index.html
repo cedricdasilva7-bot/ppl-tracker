@@ -1,1 +1,212 @@
 
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PPL Tracker</title>
+<style>
+*{box-sizing:border-box}
+body{background:#101410;color:white;font-family:Arial,sans-serif;margin:0;padding:16px 16px 90px}
+h1{color:#b7f36b}
+h2{font-size:22px}
+.card{background:#1c241e;border:1px solid #354438;border-radius:16px;padding:16px;margin:12px 0}
+button{background:#b7f36b;color:#14200c;border:0;border-radius:10px;padding:12px;font-weight:bold;cursor:pointer}
+nav{display:flex;gap:8px;position:fixed;bottom:0;left:0;right:0;background:#171d18;padding:12px}
+nav button{flex:1;font-size:12px;padding:12px 4px}
+input{background:#101410;color:white;border:1px solid #465348;border-radius:8px;padding:12px;width:100%;min-width:0;font-size:16px}
+.set{display:grid;grid-template-columns:24px 1fr 1fr 44px;gap:8px;align-items:center;margin:8px 0}
+small,p{color:#abb8ad}
+.tabs{display:flex;gap:8px}
+.tabs button{flex:1}
+.inactive{background:#303a32;color:white}
+.done{background:#b7f36b;color:black}
+.pending{background:#303a32;color:white}
+#clock{font-size:42px;color:#b7f36b;margin:10px 0}
+.timer{position:sticky;top:0;z-index:5}
+</style>
+</head>
+<body>
+<h1>PPL TRACKER</h1>
+<p>Objectif : recomposition corporelle</p>
+<div id="app"></div>
+<nav>
+<button onclick="home()">Accueil</button>
+<button onclick="training()">Séance</button>
+<button onclick="historyPage()">Historique</button>
+<button onclick="weightPage()">Poids</button>
+</nav>
+<script>
+const programs={
+PUSH:[
+["Développé incliné haltères",3,"8-12",120],
+["Développé convergent",3,"8-12",120],
+["Écarté poulie",2,"12-15",75],
+["Élévations latérales",3,"12-20",60],
+["Extension triceps corde",3,"10-15",75],
+["Extension triceps au-dessus de la tête",2,"10-15",75]
+],
+PULL:[
+["Tirage vertical",3,"8-12",120],
+["Rowing machine",3,"8-12",120],
+["Tirage unilatéral",2,"10-15",90],
+["Oiseau machine",3,"12-20",60],
+["Curl incliné",2,"8-12",75],
+["Curl marteau",2,"10-15",75]
+],
+LEGS:[
+["Hack squat",3,"8-12",150],
+["Soulevé de terre roumain",3,"8-12",120],
+["Fentes bulgares",2,"10-12",90],
+["Leg curl",2,"10-15",75],
+["Leg extension",2,"12-15",60],
+["Mollets",2,"12-20",60],
+["Crunch poulie",2,"12-20",60]
+]};
+let db=JSON.parse(localStorage.getItem("pplData")||'{"sessions":[],"weights":[]}');
+let type="PUSH",sets=[],seconds=120,rest=120,timer=null;
+const app=document.getElementById("app");
+function save(){
+localStorage.setItem("pplData",JSON.stringify(db));
+}
+function setup(t){
+type=t;
+sets=programs[t].map(e=>Array.from({length:e[1]},()=>({kg:"",rep:"",ok:false})));
+}
+setup("PUSH");
+function home(){
+let keys=Object.keys(programs);
+let next=db.sessions.length?keys[(keys.indexOf(db.sessions[0].type)+1)%3]:"PUSH";
+app.innerHTML=`<div class="card">
+<h2>Prochaine séance : ${next}</h2>
+<p>${db.sessions.length} séances enregistrées</p>
+<button onclick="setup('${next}');training()">Commencer</button>
+</div>
+<div class="card"><h2>Objectifs</h2>
+<p>4 à 5 entraînements par semaine.</p>
+<p>60 minutes par séance.</p>
+<p>Progression des charges et répétitions.</p>
+<p>Garder 1 à 2 répétitions en réserve.</p>
+</div>`;
+}
+function training(){
+app.innerHTML=`<div class="tabs">${Object.keys(programs).map(t=>`<button class="${t===type?'':'inactive'}" onclick="switchType('${t}')">${t}</button>`).join("")}</div>
+<div class="card timer">
+<small>Temps de récupération</small>
+<div id="clock"></div>
+<button onclick="adjust(-15)">-15s</button>
+<button onclick="start()">Start</button>
+<button onclick="adjust(15)">+15s</button>
+<button onclick="reset()">Reset</button>
+</div>
+<div id="progress"></div>
+${programs[type].map((e,i)=>`<div class="card">
+<h3>${e[0]}</h3>
+<p>${e[1]} séries × ${e[2]} reps</p>
+<button onclick="selectRest(${e[3]})">Repos : ${e[3]}s</button>
+<p>Charge (kg) / Répétitions</p>
+${sets[i].map((s,j)=>`<div class="set">
+<span>${j+1}</span>
+<input type="number" step="0.5" placeholder="kg" value="${s.kg}" oninput="sets[${i}][${j}].kg=this.value">
+<input type="number" placeholder="reps" value="${s.rep}" oninput="sets[${i}][${j}].rep=this.value">
+<button class="${s.ok?'done':'pending'}" onclick="toggle(${i},${j},this)">${s.ok?'✓':'○'}</button>
+</div>`).join("")}
+</div>`).join("")}
+<button style="width:100%" onclick="finish()">Enregistrer la séance</button>`;
+clock();progress();
+}
+function switchType(t){
+if(t===type)return;
+if(sets.flat().some(s=>s.ok||s.kg||s.rep)&&!confirm("Changer de séance et effacer la saisie actuelle ?"))return;
+setup(t);training();
+}
+function toggle(i,j,b){
+let s=sets[i][j];
+s.ok=!s.ok;
+b.textContent=s.ok?"✓":"○";
+b.className=s.ok?"done":"pending";
+progress();
+if(s.ok){selectRest(programs[type][i][3]);start();}
+}
+function progress(){
+let a=sets.flat();
+let p=document.getElementById("progress");
+if(p)p.textContent=a.filter(s=>s.ok).length+" / "+a.length+" séries validées";
+}
+function clock(){
+let c=document.getElementById("clock");
+if(c)c.textContent=String(Math.floor(seconds/60)).padStart(2,"0")+":"+String(seconds%60).padStart(2,"0");
+}
+function selectRest(n){
+clearInterval(timer);rest=n;seconds=n;clock();
+}
+function adjust(n){seconds=Math.max(0,seconds+n);clock();}
+function start(){
+clearInterval(timer);
+if(seconds<=0)seconds=rest;
+clock();
+timer=setInterval(()=>{
+seconds=Math.max(0,seconds-1);clock();
+if(seconds===0){
+clearInterval(timer);
+if(navigator.vibrate)navigator.vibrate(500);
+}
+},1000);
+}
+function reset(){clearInterval(timer);seconds=rest;clock();}
+function finish(){
+if(!sets.flat().some(s=>s.ok))return alert("Valide au moins une série.");
+db.sessions.unshift({type,date:new Date().toISOString(),exercises:programs[type].map((e,i)=>({name:e[0],sets:sets[i]}))});
+save();reset();setup(type);home();
+}
+function historyPage(){
+app.innerHTML="<h2>Historique</h2>"+(db.sessions.length?db.sessions.map(s=>`<div class="card">
+<h3>${s.type}</h3>
+<p>${new Date(s.date).toLocaleString("fr-FR")}</p>
+${s.exercises.filter(e=>e.sets.some(x=>x.ok)).map(e=>`<b>${e.name}</b><p>${e.sets.filter(x=>x.ok).map(x=>x.kg+" kg × "+x.rep).join(" / ")}</p>`).join("")}
+</div>`).join(""):"<p>Aucune séance enregistrée.</p>");
+}
+function weightPage(){
+app.innerHTML=`<div class="card">
+<h2>Suivi du poids</h2>
+<input id="weight" type="number" step="0.1" placeholder="Poids en kg">
+<br><br><button onclick="addWeight()">Enregistrer</button>
+${db.weights.map(w=>`<p>${new Date(w.date).toLocaleDateString("fr-FR")} — ${w.value} kg</p>`).join("")}
+</div>
+<div class="card">
+<h2>Sauvegarde</h2>
+<button onclick="exportData()">Exporter</button>
+<br><br>
+<input type="file" accept=".json" onchange="importData(event)">
+<br><br>
+<button onclick="erase()">Effacer les données</button>
+</div>`;
+}
+function addWeight(){
+let v=Number(document.getElementById("weight").value);
+if(v<20||v>350)return alert("Poids invalide");
+db.weights.unshift({date:new Date().toISOString(),value:v});
+save();weightPage();
+}
+function exportData(){
+let a=document.createElement("a");
+a.href=URL.createObjectURL(new Blob([JSON.stringify(db)],{type:"application/json"}));
+a.download="ppl-sauvegarde.json";a.click();
+}
+async function importData(e){
+try{
+let d=JSON.parse(await e.target.files[0].text());
+if(!Array.isArray(d.sessions)||!Array.isArray(d.weights))throw Error();
+db=d;save();weightPage();
+}catch{alert("Fichier invalide");}
+}
+function erase(){
+if(confirm("Effacer toutes tes données ?")){
+db={sessions:[],weights:[]};save();weightPage();
+}
+}
+home();
+</script>
+</body>
+</html>
+
